@@ -96,66 +96,121 @@ controls.addEventListener('unlock', () => {
 });
 
 // Luzes
-scene.add(new THREE.HemisphereLight(0xffffff, 0x080820, 0.6));
-const sun = new THREE.DirectionalLight(0xffffff, 1.2);
-sun.position.set(30, 50, 20);
+scene.add(new THREE.AmbientLight(0xffffff, 0.4)); // Luz de preenchimento equilibrada
+const sun = new THREE.DirectionalLight(0xffffff, 1.5); // Luz forte do topo
+sun.position.set(50, 100, 50);
 sun.castShadow = true;
-sun.shadow.mapSize.width = 2048;
-sun.shadow.mapSize.height = 2048;
+sun.shadow.mapSize.width = 4096; // Sombras ultra definidas
+sun.shadow.mapSize.height = 4096;
+sun.shadow.camera.near = 0.5;
+sun.shadow.camera.far = 500;
+sun.shadow.camera.left = -100;
+sun.shadow.camera.right = 100;
+sun.shadow.camera.top = 100;
+sun.shadow.camera.bottom = -100;
 scene.add(sun);
 
-// --- MAPA (RECONSTRUÇÃO) ---
+// --- MAPA (RECONSTRUÇÃO REALISTA V1.1) ---
 function generateMap() {
     // Limpeza
     solidObjects.forEach(o => scene.remove(o));
     solidObjects = []; obstacleBoxes = [];
 
-    // Solo (Grama Verde)
-    const floorGeo = new THREE.PlaneGeometry(150, 150);
-    const floorMat = new THREE.MeshStandardMaterial({ color: 0x1a4a1a }); // Verde Escuro
+    // Solo (Grama Refinada)
+    const floorGeo = new THREE.PlaneGeometry(300, 300); // Extensão maior para evitar o "fim do mundo"
+    const floorMat = new THREE.MeshStandardMaterial({ 
+        color: 0x1a401a, // Verde musgo profundo
+        roughness: 0.8,
+        metalness: 0
+    });
     const floor = new THREE.Mesh(floorGeo, floorMat);
     floor.rotation.x = -Math.PI / 2;
     floor.receiveShadow = true;
     scene.add(floor);
 
-    // Tufos de Grama
-    for (let i = 0; i < 300; i++) {
+    // Variação de tons na grama (Tufos densos)
+    for (let i = 0; i < 600; i++) {
+        const h = 0.1 + Math.random() * 0.4;
         const tuf = new THREE.Mesh(
-            new THREE.PlaneGeometry(0.3, 0.5),
-            new THREE.MeshBasicMaterial({ color: 0x2d5a27, side: THREE.DoubleSide })
+            new THREE.PlaneGeometry(0.4, h),
+            new THREE.MeshBasicMaterial({ 
+                color: Math.random() > 0.5 ? 0x228b22 : 0x1e5d1e, 
+                side: THREE.DoubleSide,
+                transparent: true,
+                opacity: 0.8
+            })
         );
-        tuf.position.set((Math.random() - 0.5) * 140, 0.25, (Math.random() - 0.5) * 140);
+        tuf.position.set((Math.random() - 0.5) * 200, h / 2, (Math.random() - 0.5) * 200);
         tuf.rotation.y = Math.random() * Math.PI;
         scene.add(tuf);
     }
 
     const addObstacle = (mesh, x, z, y = 0) => {
         mesh.position.set(x, y, z);
-        mesh.castShadow = true; mesh.receiveShadow = true;
+        mesh.traverse(child => {
+            if (child.isMesh) {
+                child.castShadow = true;
+                child.receiveShadow = true;
+            }
+        });
         scene.add(mesh);
         solidObjects.push(mesh);
-        obstacleBoxes.push(new THREE.Box3().setFromObject(mesh));
+        
+        // Colisão robusta (Box3)
+        const box = new THREE.Box3().setFromObject(mesh);
+        obstacleBoxes.push(box);
     };
 
-    // Árvores (Tronco + Copa)
-    for (let i = 0; i < 25; i++) {
+    // Árvores de Box Fight (Tronco + Multicopa)
+    for (let i = 0; i < 35; i++) {
         const tree = new THREE.Group();
-        const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.7, 5), new THREE.MeshStandardMaterial({ color: 0x3d2b1f }));
-        trunk.position.y = 2.5;
-        const leaves = new THREE.Mesh(new THREE.ConeGeometry(3, 6, 8), new THREE.MeshStandardMaterial({ color: 0x0a5d0a }));
-        leaves.position.y = 7;
-        tree.add(trunk, leaves);
-        addObstacle(tree, (Math.random() - 0.5) * 120, (Math.random() - 0.5) * 120);
+        
+        // Tronco
+        const trunk = new THREE.Mesh(
+            new THREE.CylinderGeometry(0.4, 0.6, 6), 
+            new THREE.MeshStandardMaterial({ color: 0x2d1b0f, roughness: 1 })
+        );
+        trunk.position.y = 3;
+        tree.add(trunk);
+
+        // Copas (Esferas sobrepostas para volume)
+        const leafMaterial = new THREE.MeshStandardMaterial({ color: 0x0a4d0a, roughness: 0.8 });
+        
+        const s1 = new THREE.Mesh(new THREE.SphereGeometry(2.5, 8, 8), leafMaterial);
+        s1.position.y = 6;
+        const s2 = new THREE.Mesh(new THREE.SphereGeometry(2, 8, 8), leafMaterial);
+        s2.position.set(0.8, 8, 0.5);
+        const s3 = new THREE.Mesh(new THREE.SphereGeometry(1.8, 8, 8), leafMaterial);
+        s3.position.set(-0.7, 7.5, -0.6);
+        
+        tree.add(s1, s2, s3);
+
+        const x = (Math.random() - 0.5) * 140;
+        const z = (Math.random() - 0.5) * 140;
+        // Evitar spawn no centro (onde o jogador começa)
+        if (Math.abs(x) < 8 && Math.abs(z) < 8) continue;
+        
+        addObstacle(tree, x, z);
     }
 
-    // Pedras Altas (Cinza)
-    for (let i = 0; i < 18; i++) {
-        const h = 6 + Math.random() * 6;
+    // Pedras Altas Realistas (Geometria Irregular)
+    for (let i = 0; i < 20; i++) {
+        const scale = 2 + Math.random() * 4;
         const rock = new THREE.Mesh(
-            new THREE.BoxGeometry(5, h, 5),
-            new THREE.MeshStandardMaterial({ color: 0x555555 })
+            new THREE.DodecahedronGeometry(scale, 0), // Geometria de 12 faces irregular
+            new THREE.MeshStandardMaterial({ 
+                color: 0x333333, 
+                roughness: 0.9, 
+                metalness: 0 
+            })
         );
-        addObstacle(rock, (Math.random() - 0.5) * 110, (Math.random() - 0.5) * 110, h / 2);
+        
+        const x = (Math.random() - 0.5) * 130;
+        const z = (Math.random() - 0.5) * 130;
+        if (Math.abs(x) < 8 && Math.abs(z) < 8) continue;
+
+        rock.rotation.set(Math.random(), Math.random(), Math.random());
+        addObstacle(rock, x, z, scale * 0.5);
     }
 }
 
@@ -350,6 +405,15 @@ function handleShoot() {
     ray.setFromCamera(new THREE.Vector2(0, 0), camera);
     const wallHits = ray.intersectObjects(solidObjects, true);
     const wallDist = wallHits.length > 0 ? wallHits[0].distance : Infinity;
+
+    // Efeito de faísca ao atingir sólido
+    if (wallHits.length > 0) {
+        const hitPoint = wallHits[0].point;
+        const spark = new THREE.PointLight(0xffaa00, 5, 2);
+        spark.position.copy(hitPoint);
+        scene.add(spark);
+        setTimeout(() => scene.remove(spark), 100);
+    }
 
     botsArray.forEach(b => {
         if (b.group.visible) {
